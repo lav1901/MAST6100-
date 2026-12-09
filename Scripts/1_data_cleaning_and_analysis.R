@@ -1,15 +1,23 @@
 ################################################################################
-# MAST6100 - UCI Adult: data cleaning and exploratory analysis
+# MAST6100 - UCI Adult: data cleaning and exploratory analysis.
+# The response is income (<=50K or >50K); the aim is to predict >50K.
 ################################################################################
+
+##### R AND PACKAGE VERSIONS ###################################################
+# R version: 4.6.2 
+# dplyr: 1.2.1
+# ggplot2: 4.0.3
+# Installing the packages (if not done earlier):
+# install.packages("dplyr"); install.packages("ggplot2")
+
+##### USER DEFINED INPUTS ######################################################
+seed_val         <- 12        # seed for every random step
+collapse_country <- TRUE      # FALSE keeps all 41 countries instead of US / Other
 
 ##### Set-up ###################################################################
 library(dplyr)
 library(ggplot2)
-set.seed(12)
-
-# Set to FALSE to keep all 41 original countries instead of US / Other
-collapse_country <- TRUE
-
+set.seed(seed_val)
 ##### Load the data ############################################################
 col_names <- c("age", "workclass", "fnlwgt", "education", "education_num",
                "marital_status", "occupation", "relationship", "race", "sex",
@@ -30,7 +38,22 @@ test_raw$age <- as.numeric(test_raw$age)
 dim(train_raw)      
 dim(test_raw)       
 head(train_raw)
+# Duplicate check: paste the 15 columns of each row into one text string.
+# Rows with the same string are exact duplicates.
+key_train <- apply(train_raw, 1, paste, collapse = "_")
+key_test  <- apply(test_raw, 1, paste, collapse = "_")
+nrow(train_raw) - length(table(key_train))  
+# rows repeating an earlier row (train)
+nrow(test_raw) - length(table(key_test))      
+# rows repeating an earlier row (test)
+# Identical rows can be different people with the same characteristics, so
+# duplicates are reported but not removed.
 
+# Validity checks on the numeric variables and on the small categorical variables
+summary(train_raw[, c("age", "education_num", "capital_gain", "capital_loss", "hours_per_week")])
+table(train_raw$sex)
+table(train_raw$race)
+table(train_raw$relationship)
 # Looking at the raw income labels (test labels end with a period)
 table(train_raw$income)     
 table(test_raw$income)      
@@ -66,7 +89,7 @@ cat("Rows with a missing value (test) :", sum(has_na_test), "of",
 
 # Checking if missing values are related to income (row proportions):
 # rows with a missing value have a much lower share of >50K (13.9% vs 24.9%),
-# so the missing values are not random
+# so the missing values are probably not missing completely at random
 round(prop.table(table(has_na = has_na_train, income = train_raw$income), 1), 3)
 
 ##### Redundant predictors #####################################################
@@ -117,13 +140,15 @@ if (collapse_country == TRUE) {
                                       "Other")
 }
 
+# All cleaning decisions below use the training set only; the test income is 
+# not used.
 # Checking the very small levels before merging them
 table(train_data$income[train_data$workclass == " Without-pay"])
 table(train_data$income[train_data$marital_status == " Married-AF-spouse"])
 table(train_data$income[train_data$capital_gain == 99999])
 
-# Without-pay (14 people, none earn >50K) would give complete separation in
-# logistic regression, so merge the very small levels into the closest level
+# Without-pay (14 people, none earn >50K) could give complete separation in
+# logistic regression, so merge the very small levels into the closest level.
 train_data$workclass <- ifelse(train_data$workclass == " Without-pay",
                                " Self-emp-not-inc", train_data$workclass)
 test_data$workclass  <- ifelse(test_data$workclass == " Without-pay",
@@ -159,7 +184,7 @@ dim(test_data)
 # The first income level must be <=50K (the event modelled later is >50K)
 table(train_data$income)
 summary(train_data)
-summary(test_data)
+summary(test_data[, names(test_data) != "income"])   # predictors only
 
 # Checking sparse variables and very small factor levels
 mean(train_data$capital_gain == 0)     # share of people with no capital gain
@@ -180,6 +205,14 @@ mean(train_data$income[train_data$capital_loss == 0] == ">50K")
 # All 148 people with capital_gain = 99999 (a top-coded value) earn >50K.
 # People with a capital gain or loss are much more likely to earn >50K
 # (63% and 52%) than people with none (21% and 24%).
+# Relationships between the explanatory variables (training set):
+# If predictors are strongly related, coefficients become hard to interpret.
+cor(cbind(train_data$age, train_data$education_num, train_data$hours_per_week))
+round(prop.table(table(train_data$marital_status, train_data$relationship), 
+                 1), 2)
+# Notes: marital_status and relationship are strongly related (for example
+# Husband and Wife are married), so their separate effects must be interpreted 
+# with care.
 
 ##### Class balance ############################################################
 cat("\n=== Raw training file (before removing missing rows) ===\n")
@@ -193,16 +226,13 @@ bal_train
 bal_pct_train <- round(100 * prop.table(bal_train), 2)
 bal_pct_train
 
-cat("\n=== Clean test set ===\n")
-bal_test <- table(test_data$income)
-bal_test
-bal_pct_test <- round(100 * prop.table(bal_test), 2)
-bal_pct_test
+# The test labels are not looked at here. They are used only once, for the
+# final evaluation of each model.
 
-# Imbalance ratio (<=50K : >50K) in the training set, and the accuracy on the
-# test set of a classifier that always predicts "<=50K" (the baseline)
-round(bal_train[1] / bal_train[2], 2)
-bal_pct_test[1]
+# Imbalance ratio (<=50K : >50K) in the training set, and the baseline: the
+# accuracy of a classifier that always predicts "<=50K" (from the training set)
+round(bal_train["<=50K"] / bal_train[">50K"], 2)
+bal_pct_train["<=50K"]
 
 ##### Exploratory plots ########################################################
 # Plot 1: class balance of income
@@ -246,7 +276,8 @@ p3
 # Notes:
 # Most people work 40 hours per week in both classes.
 # People earning >50K work longer hours (box from 40 to 50).
-# Both classes have many outliers (very short and very long weeks).
+# Both classes have many points beyond the whiskers (very short and very long 
+# weeks). They are plausible values, so none are removed.
 
 # Plot 4: proportion earning >50K at each education level
 edu_summary <- train_data %>%
@@ -266,7 +297,8 @@ p4
 # The proportion is about 5-8% up to 8 years of education, jumps at 9 (HS-grad) 
 # and rises sharply from 12 to 15 years.
 # Levels 15-16 (Prof-school, Doctorate) level off at about 75%.
-# Level 1 (Preschool) shows 0% because very few people are in it.
+# Level 1 (Preschool) shows 0%, but it is based on only 45 people, so it is 
+# very uncertain.
 table(train_data$education_num)
 
 ##### Final objects ############################################################
